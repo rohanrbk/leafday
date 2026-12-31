@@ -7,7 +7,9 @@ Plain HTML, CSS and JavaScript modules. No build step. Serve the folder with any
 | `js/config.js` | Categories, payment methods, default budget |
 | `js/store.js` | Saving and loading (account storage on claude.ai, localStorage elsewhere) |
 | `js/sample.js` | The made-up starting transactions |
-| `js/select.js` | All calculations |
+| `js/sample-first.js` | The first release's sample, for anyone who edited it |
+| `js/plan.js` | The daily budget and fixed costs |
+| `js/select.js` | All other calculations |
 | `js/art.js`, `js/charts.js` | Illustrations, icons and charts |
 | `js/views/` | One file per screen |
 | `js/sheets.js`, `js/ui.js` | Forms, menus and shared pieces |

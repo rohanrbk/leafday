@@ -55,7 +55,7 @@ export function patterns(d, m) {
   const prev = addMonths(m, -1), prevRows = between(d.txs, prev + '-01', prev + '-' + String(days).padStart(2, '0'), 'expense'), prevTotal = sum(prevRows);
   const biggest = rows.reduce((a, t) => !a || t.amount > a.amount ? t : a, null);
   const spent = new Set(rows.map(t => t.date));
-  const wk = Array(7).fill(0); rows.filter(t => t.category !== 'housing').forEach(t => wk[new Date(t.date + 'T00:00').getDay()] += t.amount);
+  const wk = Array(7).fill(0); rows.filter(t => !t.fixed).forEach(t => wk[new Date(t.date + 'T00:00').getDay()] += t.amount);
   const top = Math.max(...wk);
   return {
     total, days, average: total / days, prevTotal, diff: total - prevTotal, diffPct: pct(Math.abs(total - prevTotal), prevTotal), biggest,
@@ -70,10 +70,12 @@ export function running(txs, m, until) {
   return out;
 }
 
-export function alerts(d) {
+export function alerts(d, bills = []) {
   const m = monthOf(today()), spent = sum(inMonth(d.txs, m, 'expense')), out = [], p = pct(spent, d.budget);
   if (d.budget && p >= 100) out.push({ id: `over-${m}`, art: 'coins', tint: '#fbd3d8', title: 'You’re over budget', text: { over: spent - d.budget }, go: 'insights' });
   else if (d.budget && p >= 50) out.push({ id: `b${p >= 80 ? 80 : 50}-${m}`, art: 'coins', tint: '#c1defe', title: `${p}% of your budget used`, text: { left: d.budget - spent }, go: 'insights' });
+  bills.filter(f => f.state && f.state !== 'paid').forEach(f => out.push({ id: `f-${f.id}-${m}-${f.state}`, art: 'card', tint: '#e2d9fa', title: `${f.name} is ${{ late: 'overdue', today: 'due today', soon: 'due soon' }[f.state]}`, text: { due: f.due, amount: f.amount }, go: 'fixed' }));
+  if (new Date().getHours() >= 20 && !d.txs.some(t => t.date === today() && t.type === 'expense')) out.push({ id: 'log-' + today(), art: 'receipt', tint: '#ffeec2', title: 'Nothing logged today', text: { note: 'Add today’s spending before you forget' }, go: 'daily' });
   d.txs.filter(t => t.status === 'pending').slice(0, 4).forEach(t => out.push({ id: 'p-' + t.id, tx: t, title: `${t.title} is pending`, go: 'tx-' + t.id }));
   d.goals.forEach(g => { const r = goalPace(d, g); out.push({ id: `g-${g.id}-${Math.floor(r.saved / g.target * 10)}`, art: g.art, tint: '#ffcfab', title: `${g.name}: ${pct(r.saved, g.target)}% saved`, text: { goal: g.target - r.saved, label: r.label }, go: 'savings' }); });
   const inc = d.txs.find(t => t.type === 'income' && t.date >= addDays(today(), -3));

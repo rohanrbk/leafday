@@ -22,7 +22,7 @@ export function insights(d, ui, unread) {
   const { bars, sel, base } = read(d, ui), b = bars[sel], m = ui.month, rows = inMonth(d.txs, m, 'expense'), spent = sum(rows), left = d.budget - spent;
   const cats = byCategory(rows), p = patterns(d, m), isNow = m === monthOf(today()), prev = addMonths(m, -1), first = bars[0], last = bars[bars.length - 1];
   const range = ui.unit === 'month' ? `${fmt.mon(first.from)} — ${fmt.month(last.from)}` : `${fmt.day(first.from)} — ${fmt.day(last.to)}`;
-  const wkday = p.topDay ? `<li><small>Busiest day of the week</small><b>${p.topDay}</b><span>${money(p.topDayTotal)} in all, rent aside</span></li>` : '';
+  const wkday = p.topDay ? `<li><small>Busiest day of the week</small><b>${p.topDay}</b><span>${money(p.topDayTotal)} in all, fixed costs aside</span></li>` : '';
 
   return `${header(unread)}<div class="title"><h1>Spending</h1>${monthButton(m)}</div><div class="cols">
   <section class="stack">
@@ -35,9 +35,9 @@ export function insights(d, ui, unread) {
   </section>
   <section class="stack"><div id="purchases">${purchases(b)}</div>
     <div><div class="head"><h2>The bigger picture</h2><span class="muted">${isNow ? 'This month' : fmt.month(m)}</span></div>
-    ${cats.length ? `<div class="split">${cats.map(c => `<i style="flex:${c.total};background:${CATEGORIES[c.id]?.dot || '#7d8a87'}"></i>`).join('')}</div><div class="chips">${cats.map(c => { const k = CATEGORIES[c.id] || CATEGORIES.other; return `<button data-act="cat" data-c="${esc(c.id)}"><i style="background:${k.dot}"></i><span>${k.name}</span><small>${pct(c.total, spent)}%</small><b>${money(c.total)}</b></button>`; }).join('')}</div>` : '<p class="none">No spending in this month yet.</p>'}</div></section>
+    ${cats.length ? `<div class="split">${cats.map(c => `<i style="flex:${c.total};background:${CATEGORIES[c.id]?.dot || '#7d8a87'}"></i>`).join('')}</div><div class="chips">${cats.map(c => { const k = CATEGORIES[c.id] || CATEGORIES.other; return `<button data-act="cat" data-c="${esc(c.id)}"><i style="background:${k.dot}"></i><span>${esc(k.name)}</span><small>${pct(c.total, spent)}%</small><b>${money(c.total)}</b></button>`; }).join('')}</div>` : '<p class="none">No spending in this month yet.</p>'}</div></section>
   <section class="wide duo"><div><div class="head"><h2>Running total</h2><span class="muted">${fmt.mon(m)} against ${fmt.mon(prev)}</span></div>
-      <div class="running"><div class="plot"></div><div class="tip" hidden></div></div><p class="key"><span><i style="background:#1054b3"></i>${fmt.month(m)}</span><span><i style="background:#b9c3c0"></i>${fmt.month(prev)}</span>${d.budget ? '<span><i class="dash"></i>Budget</span>' : ''}</p></div>
+      <div class="running"><div class="plot"></div><div class="tip" hidden></div></div><p class="key"><span><i class="nowdot" style="background:#1054b3"></i>${fmt.month(m)}</span><span><i style="background:#b9c3c0"></i>${fmt.month(prev)}</span>${d.budget ? '<span><i class="dash"></i>Budget</span>' : ''}</p></div>
     <div><div class="head"><h2>Your patterns</h2></div><ul class="patterns">
       <li><small>Average a day</small><b>${money(Math.round(p.average))}</b><span>over ${plural(p.days, 'day')}</span></li>
       <li><small>Against last month</small><b>${p.prevTotal ? money(Math.abs(p.diff)) + (p.diff > 0 ? ' more' : ' less') : 'No data'}</b><span>by the same date</span></li>

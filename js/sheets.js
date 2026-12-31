@@ -2,9 +2,10 @@
 import { store } from './store.js';
 import { sheet, confirmSheet, toast, $, $$ } from './ui.js';
 import { art, icon, tile } from './art.js';
-import { CATEGORIES, INCOME, METHODS, GOAL_ART, look } from './config.js';
-import { esc, money, signed, today, addMonths, monthOf, monthEnd, relDay } from './format.js';
+import { INCOME, METHODS, GOAL_ART, KINDS, QUICK_ADD, pickable, look } from './config.js';
+import { esc, money, signed, today, addMonths, monthOf, monthEnd, relDay, addDays, fmt } from './format.js';
 import { goalSaved, alerts } from './select.js';
+import { commitments, fixedTotal } from './plan.js';
 
 export const toNumber = s => { const n = Number(String(s).replace(/[₹,\s]/g, '')); return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN; };
 const options = (list, on) => list.map(v => `<option${v === on ? ' selected' : ''}>${esc(v)}</option>`).join('');
@@ -17,13 +18,15 @@ export let draft = null;   // what is typed in the transaction form, so a page u
 export function txSheet(tx, done) {
   const editing = !!tx?.id;
   draft = { type: 'expense', category: 'food', title: '', amount: '', date: today(), method: 'UPI', status: 'paid', note: '', ...tx };
-  const cats = () => Object.entries(draft.type === 'income' ? INCOME : CATEGORIES).map(([k, c]) => `<button type="button" data-cat="${k}" aria-pressed="${draft.category === k}">${tile(c)}<span>${c.name}</span></button>`).join('');
+  const cats = () => (draft.type === 'income' ? Object.entries(INCOME) : pickable()).map(([k, c]) => `<button type="button" data-cat="${k}" aria-pressed="${draft.category === k}">${tile(c)}<span>${esc(c.name)}</span></button>`).join('') + (draft.type === 'income' ? '' : `<button type="button" data-newcat aria-expanded="false"><span class="tile newcat">${icon('plus')}</span><span>New</span></button>`);
   const names = [...new Set(store.data.txs.filter(t => t.type !== 'saving').map(t => t.title))].slice(0, 40);
   sheet(editing ? 'Edit transaction' : 'Add transaction', `<form id="txform" novalidate>
     <div class="seg" role="group" aria-label="Type"><button type="button" data-type="expense">Expense</button><button type="button" data-type="income">Income</button></div>
-    ${amountField('tx-amount', 'Amount', draft.amount)}
+    ${amountField('tx-amount', 'Amount', draft.amount, `<div class="adders">${QUICK_ADD.map(n => `<button type="button" data-plus="${n}">+${n}</button>`).join('')}</div>`)}
     <div class="catgrid" role="group" aria-label="Category"></div>
+    <div class="newrow" hidden><label class="field" for="cat-name"><span>New category</span><input id="cat-name" maxlength="24" autocomplete="off"></label><button type="button" class="btn soft" data-savecat>Add</button><p class="err" id="cat-name-err" role="alert"></p></div>
     <label class="field" for="tx-title"><span id="tx-title-l">Paid to</span><input id="tx-title" list="names" maxlength="60" value="${esc(draft.title)}" autocomplete="off"><datalist id="names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label><p class="err" id="tx-title-err" role="alert"></p>
+    <div class="daychips" role="group" aria-label="Quick dates"><button type="button" data-day="0">Today</button><button type="button" data-day="-1">Yesterday</button></div>
     <div class="two"><label class="field" for="tx-date"><span>Date</span><input id="tx-date" type="date" max="${today()}" value="${draft.date}"></label>
     <label class="field" for="tx-method"><span>Payment method</span><select id="tx-method">${options(METHODS, draft.method)}</select></label></div><p class="err" id="tx-date-err" role="alert"></p>
     <label class="field" for="tx-note"><span>Note (optional)</span><input id="tx-note" maxlength="140" value="${esc(draft.note)}" autocomplete="off"></label>
@@ -33,17 +36,32 @@ export function txSheet(tx, done) {
       $$('[data-type]', d).forEach(b => b.setAttribute('aria-pressed', b.dataset.type === draft.type));
       $('.catgrid', d).innerHTML = cats();
       $('#tx-title-l', d).textContent = draft.type === 'income' ? 'Received from' : 'Paid to';
-      if (!editing) $('.btn', d).textContent = draft.type === 'income' ? 'Add income' : 'Add expense';
+      if (!editing) $('#txform>.btn', d).textContent = draft.type === 'income' ? 'Add income' : 'Add expense';
     };
-    paint();
+    const days = () => $$('[data-day]', d).forEach(b => b.setAttribute('aria-pressed', draft.date === addDays(today(), +b.dataset.day)));
+    const saveCat = () => {
+      clearErrors(d); const name = $('#cat-name', d).value.trim(); if (!name) return fail(d, 'cat-name', 'Give it a name.');
+      const id = store.addCategory(name); if (!id) return fail(d, 'cat-name', `${name} is already in the list.`);
+      draft.category = id; draft.picked = true; $('#cat-name', d).value = ''; $('.newrow', d).hidden = true; paint();
+      $(`[data-cat="${id}"]`, d).scrollIntoView({ block: 'nearest' });
+    };
+    $('#cat-name', d).oninput = () => clearErrors(d);
+    $('#cat-name', d).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); saveCat(); } };
+    paint(); days();
     $('#tx-amount', d).focus();
     d.addEventListener('click', e => {
       const t = e.target.closest('[data-type]'), c = e.target.closest('[data-cat]');
       if (t && t.dataset.type !== draft.type) { draft.type = t.dataset.type; draft.category = draft.type === 'income' ? 'salary' : 'food'; paint(); }
+      const plus = e.target.closest('[data-plus]'), day = e.target.closest('[data-day]');
+      if (plus) { const n = toNumber($('#tx-amount', d).value || 0) || 0; draft.amount = $('#tx-amount', d).value = String(Math.round((n + +plus.dataset.plus) * 100) / 100); }
+      if (day) { draft.date = $('#tx-date', d).value = addDays(today(), +day.dataset.day); days(); }
+      if (e.target.closest('[data-newcat]')) { const r = $('.newrow', d); r.hidden = !r.hidden; if (!r.hidden) { $('#cat-name', d).focus({ preventScroll: true }); r.scrollIntoView({ block: 'center' }); } }
+      if (e.target.closest('[data-savecat]')) saveCat();
+      if (t) $('.newrow', d).hidden = true;
       if (c) { draft.category = c.dataset.cat; draft.picked = true; $$('[data-cat]', d).forEach(b => b.setAttribute('aria-pressed', b === c)); }
     });
     d.addEventListener('input', () => {
-      Object.assign(draft, { amount: $('#tx-amount', d).value, title: $('#tx-title', d).value, date: $('#tx-date', d).value, method: $('#tx-method', d).value, note: $('#tx-note', d).value, status: $('#tx-pending', d).checked ? 'pending' : 'paid' });
+      Object.assign(draft, { amount: $('#tx-amount', d).value, title: $('#tx-title', d).value, date: $('#tx-date', d).value, method: $('#tx-method', d).value, note: $('#tx-note', d).value, status: $('#tx-pending', d).checked ? 'pending' : 'paid' }); days();
     });
     // A name used before brings its usual category along, unless one was chosen by hand.
     $('#tx-title', d).addEventListener('change', e => {
@@ -63,6 +81,7 @@ export function txSheet(tx, done) {
 }
 
 export function budgetSheet() {
+  if (store.data.plan) return planSheet();
   sheet('Monthly budget', `<form novalidate>${amountField('bud', 'How much do you want to spend in a month?', store.data.budget)}
     <button class="btn">Save budget</button>${store.data.budget ? '<button type="button" class="btn ghost" data-none>Remove budget</button>' : ''}</form>`, (d, close) => {
     $('#bud', d).select();
@@ -105,12 +124,72 @@ export function withdrawSheet(g) {
   });
 }
 
+// Salary and what to keep aside. Fixed costs have their own screen.
+export function planSheet(done) {
+  const p = store.data.plan, fx = fixedTotal(store.data);
+  sheet(p ? 'Salary and savings' : 'Set up daily budget', `<form novalidate>${amountField('salary', 'Monthly salary', p?.salary)}${amountField('keep', 'Keep aside each month (optional)', p?.keep)}
+    <p class="say small">Keep aside is money the daily budget never touches, such as an emergency fund or a savings goal.${fx ? ` Your ${money(fx)} of fixed costs also comes off first.` : ''}</p>
+    <button class="btn">${p ? 'Save' : 'Save and add fixed costs'}</button>${p ? '<button type="button" class="btn ghost" data-none>Turn off daily budget</button>' : ''}</form>`, (d, close) => {
+    if (!p) $('#salary', d).focus();
+    $('form', d).onsubmit = e => {
+      e.preventDefault(); clearErrors(d);
+      const salary = toNumber($('#salary', d).value), keep = toNumber($('#keep', d).value || 0);
+      if (!(salary > 0)) return fail(d, 'salary', 'Enter an amount above zero.');
+      if (!(keep >= 0)) return fail(d, 'keep', 'Enter an amount, or leave it empty.');
+      if (keep > salary) return fail(d, 'keep', 'This is more than your salary.');
+      close(); store.setMeta({ plan: { carry: 'spread', start: today(), ...p, salary, keep } }); toast(p ? 'Saved' : 'Daily budget is on. Add your fixed costs next.'); if (!p) done?.();
+    };
+    $('[data-none]', d)?.addEventListener('click', () => { close(); store.setMeta({ plan: null }); toast('Daily budget turned off', 'Undo', () => store.setMeta({ plan: p })); });
+  });
+}
+
+export function fixedSheet(f) {
+  let kind = f?.kind || 'emi';
+  sheet(f ? 'Edit fixed cost' : 'Add fixed cost', `<form novalidate>${amountField('fx-amount', 'Amount each month', f?.amount)}
+    <div class="catgrid" role="group" aria-label="Type">${Object.entries(KINDS).map(([k, c]) => `<button type="button" data-kind="${k}" aria-pressed="${k === kind}">${tile(c)}<span>${c.name}</span></button>`).join('')}</div>
+    <div class="nameday"><label class="field" for="fx-name"><span>Name</span><input id="fx-name" maxlength="40" value="${esc(f?.name || '')}" placeholder="Bike EMI" autocomplete="off"></label>
+    <label class="field" for="fx-day"><span>Due day</span><input id="fx-day" inputmode="numeric" maxlength="2" value="${f?.day || ''}" placeholder="5" autocomplete="off"></label></div><p class="err" id="fx-name-err" role="alert"></p><p class="err" id="fx-day-err" role="alert"></p>
+    <button class="btn">${f ? 'Save changes' : 'Add fixed cost'}</button>${f ? '<button type="button" class="btn ghost" data-drop>Remove</button>' : ''}</form>`, (d, close) => {
+    if (!f) $('#fx-amount', d).focus();
+    d.addEventListener('click', e => { const b = e.target.closest('[data-kind]'); if (b) { kind = b.dataset.kind; $$('[data-kind]', d).forEach(x => x.setAttribute('aria-pressed', x === b)); } });
+    $('form', d).onsubmit = e => {
+      e.preventDefault(); clearErrors(d);
+      const amount = toNumber($('#fx-amount', d).value), name = $('#fx-name', d).value.trim(), raw = $('#fx-day', d).value.trim(), day = raw ? Number(raw) : null;
+      if (!(amount > 0)) return fail(d, 'fx-amount', 'Enter an amount above zero.');
+      if (!name) return fail(d, 'fx-name', 'Give it a name.');
+      if (day !== null && !(Number.isInteger(day) && day >= 1 && day <= 31)) return fail(d, 'fx-day', 'Use a day from 1 to 31, or leave it empty.');
+      const next = { id: f?.id || 'fx-' + Date.now().toString(36), name, kind, amount, day }, list = store.data.fixed; close();
+      store.setMeta({ fixed: f ? list.map(x => x.id === f.id ? next : x) : [...list, next] }); toast(f ? 'Changes saved' : `${name} added`);
+    };
+    $('[data-drop]', d)?.addEventListener('click', () => { const list = store.data.fixed; close(); store.setMeta({ fixed: list.filter(x => x.id !== f.id) }); toast(`${f.name} removed`, 'Undo', () => store.setMeta({ fixed: list })); });
+  });
+}
+
+export function categorySheet() {
+  const own = store.data.custom.filter(c => !c.gone);
+  sheet('Your categories', `<p class="say">Add anything the built-in list misses, such as pet care.</p><div class="own">${own.map(c => `<span>${esc(c.name)}<button data-drop="${esc(c.id)}" aria-label="Remove ${esc(c.name)}">${icon('close')}</button></span>`).join('')}</div>
+    <form novalidate><label class="field" for="own-name"><span>New category</span><input id="own-name" maxlength="24" autocomplete="off"></label><p class="err" id="own-name-err" role="alert"></p><button class="btn">Add category</button></form>`, d => {
+    $('form', d).onsubmit = e => { e.preventDefault(); clearErrors(d); const name = $('#own-name', d).value.trim(); if (!name) return fail(d, 'own-name', 'Give it a name.'); if (!store.addCategory(name)) return fail(d, 'own-name', `${name} is already in the list.`); toast(`${name} added`); categorySheet(); };
+    d.addEventListener('click', e => { const b = e.target.closest('[data-drop]'); if (b) { store.dropCategory(b.dataset.drop); toast('Removed. Past expenses keep the name.'); categorySheet(); } });
+  });
+}
+
+const LOOK = 'leafday.look';
+export const theme = () => { try { return localStorage.getItem(LOOK) || 'light'; } catch { return 'light'; } };
+export function setTheme(t) {
+  try { localStorage.setItem(LOOK, t); } catch {}
+  const look = document.documentElement.dataset.look = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
+  $('meta[name=theme-color]')?.setAttribute('content', look === 'dark' ? '#111917' : '#fcfcfc');
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (theme() === 'auto') setTheme('auto'); });
+
 const READ = 'leafday.read';
 const readIds = () => { try { return JSON.parse(localStorage.getItem(READ)) || []; } catch { return []; } };
-export const unread = () => { const r = readIds(); return alerts(store.data).filter(a => !r.includes(a.id)).length; };
+const notes = () => alerts(store.data, commitments(store.data, monthOf(today())));
+export const unread = () => { const r = readIds(); return notes().filter(a => !r.includes(a.id)).length; };
 export function alertsSheet(refresh) {
-  const list = alerts(store.data), r = readIds();
-  const line = a => a.tx ? `${signed(a.tx)} · ${relDay(a.tx.date)}` : a.text.over ? `${money(a.text.over)} more than planned this month` : a.text.goal !== undefined ? (a.text.goal > 0 ? `${money(a.text.goal)} to go · ${a.text.label}` : 'You made it') : `${money(a.text.left)} left this month`;
+  const list = notes(), r = readIds();
+  const line = a => a.text?.note ? a.text.note : a.text?.due ? `${money(a.text.amount)} · ${fmt.day(a.text.due)}` : a.tx ? `${signed(a.tx)} · ${relDay(a.tx.date)}` : a.text.over ? `${money(a.text.over)} more than planned this month` : a.text.goal !== undefined ? (a.text.goal > 0 ? `${money(a.text.goal)} to go · ${a.text.label}` : 'You made it') : `${money(a.text.left)} left this month`;
   sheet('Notifications', list.length ? `<div class="rows">${list.map(a => `<a class="row" href="#${a.go}" data-close>${tile(a.tx ? look(a.tx) : a)}<span class="who"><b>${esc(a.title)}</b><small>${line(a)}</small></span>${r.includes(a.id) ? '' : '<i class="dot"></i>'}</a>`).join('')}</div>` : '<p class="say">You’re all caught up.</p>');
   try { localStorage.setItem(READ, JSON.stringify([...new Set([...r, ...list.map(a => a.id)])].slice(-200))); } catch {}
   refresh();
@@ -140,14 +219,18 @@ function backupSheet({ saveFile }) {
 export function profileSheet({ exportCsv, saveFile }) {
   const d0 = store.data, where = store.mode === 'cloud' ? 'Saved privately to your account, on every device you sign in to.' : globalThis.LEAFDAY_OFFLINE ? 'Saved on this device, inside this browser. Clearing the browser’s data erases it, so save a backup now and then.' : 'Saved in this browser only.';
   sheet('Your account', `<div class="me"><span class="avatar">${art('person')}</span><label class="field" for="me-name"><span>Your name</span><input id="me-name" maxlength="40" value="${esc(d0.name)}" placeholder="Add your name" autocomplete="name"></label></div>
-    <div class="setlist"><button data-do="budget">${icon('bars')}<span>Monthly budget<small>${d0.budget ? money(d0.budget) : 'Not set'}</small></span>${icon('right')}</button>
+    <div class="seg looks" role="group" aria-label="Appearance">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match phone']].map(([k, n]) => `<button data-look="${k}" aria-pressed="${theme() === k}">${n}</button>`).join('')}</div>
+    <div class="setlist"><button data-do="budget">${icon('bars')}<span>${d0.plan ? 'Salary and savings' : 'Monthly budget'}<small>${d0.plan ? `${money(d0.plan.salary)} a month, ${money(d0.plan.keep || 0)} kept aside` : d0.budget ? money(d0.budget) : 'Not set'}</small></span>${icon('right')}</button>
+    ${d0.plan ? '' : `<button data-do="plan">${icon('target')}<span>Daily budget<small>Work out what you can spend each day</small></span>${icon('right')}</button>`}
+    <button data-do="fixed">${icon('clock')}<span>Fixed costs<small>${d0.fixed.length ? money(fixedTotal(d0)) + ' a month' : 'EMIs, SIPs, rent and bills'}</small></span>${icon('right')}</button>
+    <button data-do="cats">${icon('plus')}<span>Your categories<small>${d0.custom.filter(c => !c.gone).length || 'None'} added</small></span>${icon('right')}</button>
     <button data-do="opening">${icon('wallet')}<span>Starting balance<small>${d0.sample && d0.opening < 0 ? 'Set by the sample data' : money(d0.opening) + ' before your first transaction'}</small></span>${icon('right')}</button>
     <button data-do="export">${icon('save')}<span>Export everything<small>A CSV file of ${d0.txs.length} transactions</small></span>${icon('right')}</button>
     <button data-do="backup">${icon('copy')}<span>Backup and restore<small>Keep a copy, or move to another device</small></span>${icon('right')}</button>
     <button data-do="reset">${icon(d0.sample ? 'trash' : 'back')}<span>${d0.sample ? 'Clear sample data and start fresh' : 'Bring back the sample data'}<small>${d0.sample ? 'You’re looking at made-up transactions' : 'Replaces what you’ve recorded'}</small></span>${icon('right')}</button></div><p class="say small">${where}</p>`, (d, close) => {
     $('#me-name', d).onchange = e => store.setMeta({ name: e.target.value.trim() });
     const run = {
-      budget: () => budgetSheet(), export: exportCsv, backup: () => backupSheet({ saveFile }),
+      budget: () => budgetSheet(), plan: () => planSheet(() => { location.hash = 'fixed'; }), fixed: () => { location.hash = 'fixed'; }, cats: () => categorySheet(), export: exportCsv, backup: () => backupSheet({ saveFile }),
       opening: () => sheet('Starting balance', `<form novalidate>${amountField('open', 'What you had before your first transaction here', d0.sample && d0.opening < 0 ? '' : Math.round(d0.opening * 100) / 100)}<button class="btn">Save</button></form>`, (x, bye) => {
         $('#open', x).select(); $('form', x).onsubmit = e => { e.preventDefault(); const n = toNumber($('#open', x).value || 0); if (Number.isNaN(n)) return fail(x, 'open', 'Enter a number.'); bye(); store.setMeta({ opening: n }); toast('Starting balance saved'); };
       }),
@@ -155,6 +238,6 @@ export function profileSheet({ exportCsv, saveFile }) {
         ? confirmSheet('Start fresh?', 'This removes every transaction, goal and budget here, including any you added, so you can record your own.', 'Clear everything', () => { store.reset(false); dispatchEvent(new Event('leafday-reset')); toast('All clear. Add your first transaction.'); })
         : confirmSheet('Bring back the sample?', 'This removes everything you’ve recorded and puts the made-up transactions back.', 'Replace my data', () => { store.reset(true); dispatchEvent(new Event('leafday-reset')); toast('Sample data is back'); }),
     };
-    d.addEventListener('click', e => { const b = e.target.closest('[data-do]'); if (b) { $('#me-name', d).blur(); if (b.dataset.do !== 'export') close(); run[b.dataset.do](); } });
+    d.addEventListener('click', e => { const l = e.target.closest('[data-look]'); if (l) { setTheme(l.dataset.look); $$('[data-look]', d).forEach(x => x.setAttribute('aria-pressed', x === l)); } const b = e.target.closest('[data-do]'); if (b) { $('#me-name', d).blur(); if (b.dataset.do !== 'export') close(); run[b.dataset.do](); } });
   });
 }

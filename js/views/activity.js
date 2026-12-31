@@ -2,7 +2,7 @@ import { header, monthButton, row, empty, $ } from '../ui.js';
 import { icon } from '../art.js';
 import { esc, money, fmt, relDay, plural, today, addDays } from '../format.js';
 import { sum, inMonth } from '../select.js';
-import { CATEGORIES } from '../config.js';
+import { CATEGORIES, pickable } from '../config.js';
 
 const TYPES = [['all', 'All'], ['expense', 'Expenses'], ['income', 'Income'], ['saving', 'Savings']];
 export const SORTS = [['new', 'Newest first'], ['old', 'Oldest first'], ['high', 'Largest first'], ['low', 'Smallest first']];
@@ -33,6 +33,6 @@ export function activity(d, ui, unread) {
   <div class="tools"><label class="search">${icon('search')}<input id="q" type="search" placeholder="Search transactions" aria-label="Search transactions" value="${esc(f.q)}" autocomplete="off"></label>
     <button class="round" data-act="sort" aria-haspopup="menu" aria-label="Sort">${icon('sort')}</button><button class="round" data-act="export" aria-label="Export as CSV">${icon('save')}</button></div>
   <div class="seg" role="group" aria-label="Type">${TYPES.map(([k, n]) => `<button data-act="type" data-t="${k}" aria-pressed="${f.type === k}">${n}</button>`).join('')}</div>
-  ${f.type === 'all' || f.type === 'expense' ? `<div class="scroll cats" role="group" aria-label="Category">${Object.entries(CATEGORIES).map(([k, c]) => `<button data-act="filter-cat" data-c="${k}" aria-pressed="${f.cat === k}"><i style="background:${c.dot}"></i>${c.name}</button>`).join('')}</div>` : ''}
+  ${f.type === 'all' || f.type === 'expense' ? `<div class="scroll cats" role="group" aria-label="Category">${pickable().map(([k, c]) => `<button data-act="filter-cat" data-c="${k}" aria-pressed="${f.cat === k}"><i style="background:${c.dot}"></i>${esc(c.name)}</button>`).join('')}</div>` : ''}
   <div id="list">${activityList(d, ui)}</div>`;
 }

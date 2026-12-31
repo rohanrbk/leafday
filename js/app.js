@@ -4,30 +4,34 @@ import { $, $$, settle, menu, toast, confirmSheet, flyCoins, confetti, calm } fr
 import { icon } from './art.js';
 import { monthOf, today, addDays, addMonths, monthEnd, fmt, money, round2 } from './format.js';
 import { months, balance, lastDay, goalSaved } from './select.js';
-import { look } from './config.js';
+import { look, KINDS } from './config.js';
 import { home } from './views/home.js';
 import { insights, mountInsights, selectBar } from './views/insights.js';
 import { activity, activityList, filtered, SORTS } from './views/activity.js';
 import { savings, plan, currentGoal } from './views/savings.js';
 import { transaction } from './views/transaction.js';
-import { txSheet, budgetSheet, goalSheet, withdrawSheet, alertsSheet, profileSheet, unread, toNumber, draft } from './sheets.js';
+import { daily, mountDaily } from './views/daily.js';
+import { fixed } from './views/fixed.js';
+import { paidTx } from './plan.js';
+import { txSheet, planSheet, fixedSheet, categorySheet, theme, setTheme, budgetSheet, goalSheet, withdrawSheet, alertsSheet, profileSheet, unread, toNumber, draft } from './sheets.js';
 
+setTheme(theme());
 const view = $('#view'), nav = $('#nav');
 const noFilter = () => ({ q: '', type: 'all', cat: null, range: null, all: false, sort: 'new' });
 const peek = k => { try { return localStorage.getItem(k); } catch { return null; } };
-const ui = { month: monthOf(today()), unit: 'day', end: today(), sel: 6, filter: noFilter(), goal: null, transfer: 0, done: false, hidden: peek('leafday.hide') === '1' };
+const ui = { month: monthOf(today()), unit: 'day', end: today(), sel: 6, filter: noFilter(), goal: null, day: null, transfer: 0, done: false, hidden: peek('leafday.hide') === '1' };
 let route = '', trail = [], returning = null, unmount = null, busy = false, stale = false;
 
 const TABS = [['home', 'Home', 'home'], ['insights', 'Insights', 'bars'], ['add'], ['activity', 'Activity', 'receipt'], ['savings', 'Savings', 'target']];
 nav.innerHTML = TABS.map(([id, name, ic]) => id === 'add' ? `<button class="add" data-act="add" aria-label="Add a transaction">${icon('plus')}</button>` : `<a href="#${id}">${icon(ic)}<span>${name}</span></a>`).join('');
 
-const here = () => { const h = location.hash.slice(1); return h.startsWith('tx-') || ['home', 'insights', 'activity', 'savings', 'plan'].includes(h) ? h : 'home'; };
-const setMonth = m => { ui.month = m; ui.end = lastDay(m); ui.sel = ui.unit === 'day' ? 6 : 5; };
+const here = () => { const h = location.hash.slice(1); return h.startsWith('tx-') || ['home', 'insights', 'activity', 'savings', 'plan', 'daily', 'fixed'].includes(h) ? h : 'home'; };
+const setMonth = m => { ui.month = m; ui.day = null; ui.end = lastDay(m); ui.sel = ui.unit === 'day' ? 6 : 5; };
 
 function html() {
   const d = store.data, n = unread();
   if (route.startsWith('tx-')) return transaction(d, route.slice(3));
-  return { home: () => home(d, ui, n), insights: () => insights(d, ui, n), activity: () => activity(d, ui, n), savings: () => savings(d, ui), plan: () => plan(d, ui) }[route]();
+  return { home: () => home(d, ui, n), insights: () => insights(d, ui, n), activity: () => activity(d, ui, n), savings: () => savings(d, ui), plan: () => plan(d, ui), daily: () => daily(d, ui), fixed: () => fixed(d) }[route]();
 }
 function banner() {
   if (store.status === 'offline') return `<div class="banner" role="status"><span>Can’t reach your saved data right now. Changes are kept here and will be sent when it’s back.</span><button data-act="retry">Try again</button></div>`;
@@ -39,18 +43,19 @@ function banner() {
 }
 function render(enter, ms) {
   unmount?.(); unmount = null;
-  const detail = route.startsWith('tx-') || route === 'savings' || route === 'plan';
+  const detail = route.startsWith('tx-') || ['savings', 'plan', 'daily', 'fixed'].includes(route);
   document.body.classList.toggle('detail', detail);
   view.className = (route.startsWith('tx-') ? 'tx' : route) + (enter ? ' enter' : '');
   view.innerHTML = banner() + html();
-  $$('a', nav).forEach(a => { const on = a.hash.slice(1) === (route === 'plan' ? 'savings' : route.startsWith('tx-') ? 'activity' : route); a.toggleAttribute('data-on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
+  $$('a', nav).forEach(a => { const on = a.hash.slice(1) === (route === 'plan' ? 'savings' : route === 'daily' || route === 'fixed' ? 'home' : route.startsWith('tx-') ? 'activity' : route); a.toggleAttribute('data-on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   settle(view, ms);
+  if (route === 'daily') unmount = mountDaily(view, enter);
   if (route === 'insights') unmount = mountInsights(view, store.data, ui);
 }
 
 // Matching pieces of the old and new screens are paired, so a row grows into its receipt
 // and the savings tile grows into the savings page.
-const pairKey = (a, b) => [a, b].find(r => r.startsWith('tx-')) || ([a, b].some(r => r === 'savings' || r === 'plan') ? 'goal' : [a, b].includes('insights') ? 'spend' : '');
+const pairKey = (a, b) => [a, b].find(r => r.startsWith('tx-')) || ([a, b].some(r => r === 'savings' || r === 'plan') ? 'goal' : [a, b].includes('daily') ? 'day' : [a, b].includes('fixed') ? 'fixed' : [a, b].includes('insights') ? 'spend' : '');
 function tag(key) {
   if (!key) return;
   const used = new Set();
@@ -65,7 +70,7 @@ function go() {
   const top = returning ?? 0;
   if (returning === null && old) trail = [...trail, { route: old, y: scrollY }].slice(-50);
   returning = null;
-  const swap = () => { route = next; ui.done = false; if (next !== 'savings') ui.transfer = 0; render(true); scrollTo(0, top); };
+  const swap = () => { route = next; if (next === 'daily' && old === 'home') ui.day = null; ui.done = false; if (next !== 'savings') ui.transfer = 0; render(true); scrollTo(0, top); };
   $('.menu')?.remove();
   if (!old || !document.startViewTransition || calm() || document.hidden) return swap();
   const key = pairKey(old, next); tag(key);
@@ -166,6 +171,18 @@ const act = {
   install: async () => { const p = prompt; prompt = null; await p?.prompt(); render(); },
   checked: () => { checking = false; render(); },
   add: () => txSheet(null, added),
+  'add-day': el => txSheet({ date: el.dataset.d }, added),
+  day: el => { ui.day = el.dataset.d; render(false); },
+  carry: el => { store.setMeta({ plan: { ...store.data.plan, carry: el.dataset.k } }); },
+  'edit-plan': () => planSheet(() => { location.hash = 'fixed'; }),
+  'add-fixed': () => fixedSheet(null),
+  'edit-fixed': el => fixedSheet(store.data.fixed.find(f => f.id === el.dataset.id)),
+  pay: el => {
+    const f = store.data.fixed.find(x => x.id === el.dataset.id), t = paidTx(store.data, f, monthOf(today()));
+    if (t) { store.removeTx(t.id); return toast(`${f.name} marked as not paid`, 'Undo', () => { const { sample, ...x } = t; store.saveTx(x); }); }
+    const id = store.saveTx({ type: 'expense', category: (KINDS[f.kind] || KINDS.other).category, title: f.name, amount: f.amount, date: today(), method: 'Net banking', status: 'paid', note: '', fixed: f.id });
+    toast(`${f.name} paid`, 'Undo', () => store.removeTx(id));
+  },
   back, retry: () => store.retry(),
   eye: () => { ui.hidden = !ui.hidden; try { localStorage.setItem('leafday.hide', ui.hidden ? '1' : '0'); } catch {} render(); },
   alerts: () => alertsSheet(() => render()), profile: () => profileSheet({ exportCsv: () => exportCsv(), saveFile }),
@@ -206,8 +223,11 @@ const act = {
   more: el => {
     if (route.startsWith('tx-')) {
       const t = store.data.txs.find(x => x.id === route.slice(3)); if (!t) return back();
-      return menu(el, [...(t.type === 'saving' ? [] : [{ label: 'Edit', icon: 'pencil', run: act.edit }, { label: 'Add again today', icon: 'copy', run: () => { const { id, sample, at, ...x } = t; txSheet({ ...x, date: today() }, added); } }]), { label: 'Delete', icon: 'trash', danger: true, run: act.delete }]);
+      return menu(el, [...(t.type === 'saving' ? [] : [{ label: 'Edit', icon: 'pencil', run: act.edit }, { label: 'Add again today', icon: 'copy', run: () => { const { id, sample, at, fixed: _, ...x } = t; txSheet({ ...x, date: today() }, added); } }]), { label: 'Delete', icon: 'trash', danger: true, run: act.delete }]);
     }
+    const cats = { label: 'Your categories', icon: 'receipt', run: categorySheet };
+    if (route === 'daily') return menu(el, [{ label: 'Salary and savings', icon: 'pencil', run: act['edit-plan'] }, { label: 'Fixed costs', icon: 'clock', run: () => { location.hash = 'fixed'; } }, cats]);
+    if (route === 'fixed') return menu(el, [{ label: 'Add a fixed cost', icon: 'plus', run: act['add-fixed'] }, { label: 'Salary and savings', icon: 'pencil', run: act['edit-plan'] }]);
     const g = currentGoal(store.data, ui), saved = g ? goalSaved(store.data, g.id) : 0;
     menu(el, [{ label: 'New goal', icon: 'plus', run: act['new-goal'] }, ...(g ? [
       { label: 'Edit goal', icon: 'pencil', run: () => goalSheet(g, () => toast('Goal saved')) },

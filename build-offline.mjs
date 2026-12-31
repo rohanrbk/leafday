@@ -8,7 +8,7 @@ const [, , mod, fonts, out] = process.argv, here = new URL('.', import.meta.url)
 const { buildSync } = (await import(mod)).default;
 const js = buildSync({ entryPoints: [here + 'js/app.js'], bundle: true, format: 'iife', target: 'es2022', write: false, charset: 'utf8' }).outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const face = (f, range) => `@font-face{font-family:Inter;font-weight:400 700;src:url(data:font/woff2;base64,${readFileSync(fonts + '/' + f).toString('base64')}) format("woff2");unicode-range:${range}}`;
-const css = [face('latin.woff2', 'U+0000-00FF,U+2000-206F,U+2212'), face('rupee.woff2', 'U+20B9'), ...['base', 'screens'].map(n => readFileSync(`${here}css/${n}.css`, 'utf8'))].join('\n');
+const css = [face('latin.woff2', 'U+0000-00FF,U+2000-206F,U+2212'), face('rupee.woff2', 'U+20B9'), ...['base', 'screens', 'plan'].map(n => readFileSync(`${here}css/${n}.css`, 'utf8'))].join('\n');
 const logo = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#0d3626"/><path d="M19 31C9 27 6 19 7 11c9 1 14 8 12 20Z" fill="#dff3b4"/><path d="M20 31c-1-10 3-18 13-20 1 11-4 18-13 20Z" fill="#a5dc6d"/></svg>');
 const html = readFileSync(here + 'index.html', 'utf8')
   .replace(/<link rel="(preconnect|stylesheet)"[^>]*>\n/g, '').replace(/<meta name="claude:search"[^>]*>\n/, `<meta name="theme-color" content="#fcfcfc">\n<link rel="icon" href="${logo}">\n`)
